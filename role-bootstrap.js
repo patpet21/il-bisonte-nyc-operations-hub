@@ -45,61 +45,37 @@
     };
   }
 
-  function workspaceCacheKey(){
-    const s=window.IBAuth?.current?.();
-    const email=String(s?.user?.email||s?.profile?.email||'').trim().toLowerCase();
-    const role=String(s?.user?.role||'');
-    return email&&role?`ib_workspace_session_v01:${email}:${role}`:'';
-  }
-  function readWorkspaceCache(){
-    try{
-      const key=workspaceCacheKey();if(!key)return null;
-      const item=JSON.parse(sessionStorage.getItem(key)||'null');
-      if(!item||!item.data||Date.now()-Number(item.at||0)>60000)return null;
-      return item.data;
-    }catch(e){return null}
-  }
-  function writeWorkspaceCache(data){
-    try{const key=workspaceCacheKey();if(key&&data)sessionStorage.setItem(key,JSON.stringify({at:Date.now(),data}))}catch(e){}
-  }
-  function applyFreshWorkspace(data){
-    if(!data)return;
-    writeWorkspaceCache(data);
-    setTimeout(()=>{
-      try{
-        if(typeof App!=='undefined'&&App.data){App.data=data;if(typeof render==='function')render();}
-      }catch(e){}
-    },0);
-  }
-
   function optimizeProductionLoading(){
-    if(window.IB_CONFIG?.dataMode!=='apps_script'||!window.IBData?.getAll||!window.IBAuth?.whenAuthorized)return;
-    const originalGetAll=window.IBData.getAll.bind(window.IBData);
-    let inflight=null;
-
-    function showLoadingState(){
-      const root=document.querySelector('#pageRoot');
-      if(root&&!root.innerHTML.trim())root.innerHTML='<div class="panel"><div class="empty">Loading workspace…</div></div>';
+    if(window.IB_CONFIG?.dataMode!=='apps_script'||!window.IBAuth?.whenAuthorized)return;
+    let lastSync=0, autoBusy=false, generation=0;
+    function status(message){
+      const badge=document.querySelector('#environmentBadge');
+      if(badge){badge.textContent=message;badge.title=message;}
     }
-
     window.IBData.getAll=async function(){
-      showLoadingState();
       await window.IBAuth.whenAuthorized();
-      const boot=window.IBAuth.takeBootstrapData?.();
-      if(boot){writeWorkspaceCache(boot);return boot;}
-
-      const cached=readWorkspaceCache();
-      if(cached){
-        if(!inflight){
-          inflight=originalGetAll().then(fresh=>{applyFreshWorkspace(fresh);return fresh;}).catch(()=>null).finally(()=>{inflight=null;});
-        }
-        return cached;
-      }
-
-      if(inflight)return inflight;
-      inflight=originalGetAll().then(fresh=>{writeWorkspaceCache(fresh);return fresh;}).finally(()=>{inflight=null;});
-      return inflight;
+      window.IBAuth.takeBootstrapData?.();
+      const seq=++generation;
+      status('Syncing…');
+      try{
+        const fresh=await window.IBAuth.backend('getAll');
+        if(!fresh||!Array.isArray(fresh.tasks)||!Array.isArray(fresh.projects)||!Array.isArray(fresh.requests))throw new Error('Invalid workspace response');
+        if(seq!==generation)throw new Error('A newer refresh superseded this request');
+        if(window.IBPMWorklog?.canView?.()&&!Array.isArray(fresh.pmWorklog))throw new Error('Worklog missing from authorized workspace');
+        window.IBPMWorklog?.acceptWorkspace?.(fresh);
+        lastSync=Date.now();
+        status('Synced '+new Date(lastSync).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}));
+        return fresh;
+      }catch(err){if(seq===generation)status('Sync failed · '+(lastSync?new Date(lastSync).toLocaleTimeString():'not loaded'));throw err;}
     };
+    async function autoRefresh(){
+      if(autoBusy||document.hidden||!App.data||!lastSync||document.querySelector('#modalRoot > *, .pmw-modal')||Date.now()-lastSync<20000)return;
+      autoBusy=true;
+      try{App.data=await window.IBData.getAll();render();}catch(e){}finally{autoBusy=false;}
+    }
+    setInterval(autoRefresh,60000);
+    window.addEventListener('focus',autoRefresh);
+    document.addEventListener('visibilitychange',autoRefresh);
   }
 
   function revealAuthorizedShellEarly(){
