@@ -1,5 +1,5 @@
-const CACHE='ib-ops-v0123-unified-simple-workspace';
-const SHELL=["/","/index.html","/complete-workspace.html","/manifest.webmanifest","/icon.svg","/styles.css","/auth.css","/pm-worklog.css","/simple-hub.css?v=5","/i18n.css","/config.js","/runtime-stability.js?v=0106","/auth.js","/signup.js","/data-provider.js","/access-provider.js","/app.js?v=0111","/startup-fast.js","/role-bootstrap.js?v=0111","/pm-worklog.js?v=0110","/i18n.js","/simple-hub.js?v=6"];
+const CACHE='ib-ops-v0124-live-sync';
+const SHELL=["/","/index.html","/complete-workspace.html","/manifest.webmanifest","/icon.svg","/styles.css","/auth.css","/pm-worklog.css","/simple-hub.css?v=5","/i18n.css","/config.js","/runtime-stability.js?v=0106","/auth.js","/signup.js","/data-provider.js","/access-provider.js","/app.js?v=0111","/startup-fast.js","/role-bootstrap.js?v=0124","/pm-worklog.js?v=0124","/i18n.js","/simple-hub.js?v=6"];
 
 self.addEventListener('install',event=>{
   event.waitUntil((async()=>{

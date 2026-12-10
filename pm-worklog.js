@@ -80,7 +80,7 @@
     }
     const cached=readRemoteCache();
     if(cached){rows=clone(cached.rows);sourceState='cache';loaded=true;return;}
-    rows=clone(initialRows);sourceState='baseline';loaded=true;
+    rows=[];sourceState='baseline';loaded=true;
   }
 
   async function refreshRows(force=false){
@@ -97,7 +97,7 @@
       return rows;
     })().catch(err=>{
       syncError=String(err?.message||err||'Unable to sync the worklog.');
-      if(sourceState==='syncing')sourceState=readRemoteCache()?'cache':'baseline';
+      sourceState=rows.length?'cache':'baseline';
       return rows;
     }).finally(()=>{
       refreshPromise=null;
@@ -109,7 +109,7 @@
   function projectName(id){const p=((typeof App!=='undefined'?App.data?.projects:null)||[]).find(x=>x.id===id);return p?p.name:(id||'General / Multi-project');}
   function availableMonths(){return [...new Set(rows.map(r=>String(r.workDate||'').slice(0,7)).filter(x=>/^\d{4}-\d{2}$/.test(x)))].sort().reverse();}
   function filteredRows(){return rows.filter(r=>monthFilter==='all'||String(r.workDate||'').startsWith(monthFilter));}
-  function totals(list){return list.reduce((a,r)=>{const h=number(r.hours),amt=number(r.amount);a.entries++;a.hours+=h;a.amount+=amt;if(String(r.workMode).toLowerCase()==='on-site')a.onsite+=h;if(String(r.workMode).toLowerCase()==='remote')a.remote+=h;if(!['Paid','Not Billable'].includes(String(r.invoiceStatus||'')))a.openAmount+=amt;return a;},{entries:0,hours:0,onsite:0,remote:0,amount:0,openAmount:0});}
+  function totals(list){return list.reduce((a,r)=>{const h=number(r.hours),amt=number(r.amount);a.entries++;a.hours+=h;a.amount+=amt;if(String(r.workMode).toLowerCase()==='on-site')a.onsite+=h;if(String(r.workMode).toLowerCase()==='remote')a.remote+=h;if(!['paid','not billable'].includes(String(r.invoiceStatus||'').trim().toLowerCase()))a.openAmount+=amt;return a;},{entries:0,hours:0,onsite:0,remote:0,amount:0,openAmount:0});}
   function categoryBreakdown(list){const map={};list.forEach(r=>{const k=r.category||'Other';map[k]=(map[k]||0)+number(r.hours)});return Object.entries(map).sort((a,b)=>b[1]-a[1]);}
   function renderSummary(list){const t=totals(list);return `<div class="pmw-kpis"><div class="pmw-kpi"><span>Tracked hours</span><strong>${t.hours.toFixed(2)}</strong><small>${t.entries} work records</small></div><div class="pmw-kpi"><span>On-site hours</span><strong>${t.onsite.toFixed(2)}</strong><small>Physical store / vendor work</small></div><div class="pmw-kpi"><span>Remote hours</span><strong>${t.remote.toFixed(2)}</strong><small>Only explicitly tracked hours</small></div><div class="pmw-kpi"><span>Recorded value</span><strong>${money(t.amount)}</strong><small>${money(t.openAmount)} not paid / not closed</small></div></div>`;}
   function renderBreakdown(list){const parts=categoryBreakdown(list).filter(([,h])=>h>0);if(!parts.length)return '<div class="pmw-empty">No hourly category data for this filter.</div>';return parts.map(([name,h])=>`<div class="pmw-break-row"><span>${escHtml(name)}</span><strong>${h.toFixed(2)} h</strong></div>`).join('');}
@@ -121,7 +121,7 @@
 
   function sourceLabel(){
     if(!isBackend())return 'Demo mode · local browser copy';
-    if(sourceState==='live')return 'Live · Google Sheet / Apps Script';
+    if(sourceState==='live'&&!syncError)return 'Live · Google Sheet / Apps Script';
     if(sourceState==='syncing')return 'Opening saved records · syncing live data…';
     if(sourceState==='cache')return 'Saved worklog snapshot · live refresh in background';
     if(sourceState==='baseline')return 'Baseline snapshot · live refresh in background';
@@ -187,12 +187,16 @@
     const recalc=()=>{const fd=new FormData(form),billing=fd.get('billingType'),mode=fd.get('workMode'),h=number(fd.get('hours'));let rate=number(fd.get('rate'));if(billing==='Hourly'&&!rate){form.elements.rate.value=DEFAULT_HOURLY_RATE;rate=DEFAULT_HOURLY_RATE;}if(billing==='Hourly'&&h&&rate)form.elements.amount.value=(h*rate).toFixed(2);if(billing==='Non-Billable'){form.elements.amount.value='0';form.elements.invoiceStatus.value='Not Billable';}const hint=form.querySelector('#pmwOnsiteFeeHint');if(hint)hint.textContent=(mode==='On-site'&&billing==='Hourly'&&form.elements.invoiceStatus.value!=='Not Billable')?`+${ONSITE_VISIT_FEE.toFixed(2)} visit fee will be logged automatically as a separate flat-fee entry.`:'No automatic on-site fee for this entry.';};
     const fromTimes=()=>{const s=form.elements.startTime.value,e=form.elements.endTime.value;if(!s||!e)return;const [sh,sm]=s.split(':').map(Number),[eh,em]=e.split(':').map(Number),mins=(eh*60+em)-(sh*60+sm);if(mins>=0){form.elements.hours.value=(mins/60).toFixed(2);recalc();}};
     ['startTime','endTime'].forEach(n=>form.elements[n].addEventListener('change',fromTimes));['hours','rate','billingType','workMode','invoiceStatus'].forEach(n=>form.elements[n].addEventListener('input',recalc));recalc();
-    form.addEventListener('submit',async e=>{e.preventDefault();const data=Object.fromEntries(new FormData(form).entries());data.hours=data.hours===''?'':number(data.hours);data.rate=data.rate===''?'':number(data.rate);data.amount=data.amount===''?0:number(data.amount);try{const saved=await persistEntry(row?.entryId||'',data);const savedId=row?.entryId||saved?.entryId||'';if(savedId)await syncOnsiteFee(savedId,data);close();await refreshRows(true);if(typeof App!=='undefined'&&App.page==='dashboard'&&typeof render==='function')render();if(typeof toast==='function')toast(row?'Work entry updated':'Work entry logged');}catch(err){if(typeof toast==='function')toast(err.message);else alert(err.message);}});
+    form.addEventListener('submit',async e=>{e.preventDefault();const data=Object.fromEntries(new FormData(form).entries());data.hours=data.hours===''?'':number(data.hours);data.rate=data.rate===''?'':number(data.rate);data.amount=data.amount===''?0:number(data.amount);try{const saved=await persistEntry(row?.entryId||'',data);const savedId=row?.entryId||saved?.entryId||'';if(savedId)await syncOnsiteFee(savedId,data);close();await refreshRows(true);if(syncError)throw new Error('Record saved, but refresh failed: '+syncError);if(typeof App!=='undefined'&&App.page==='dashboard'&&typeof render==='function')render();if(typeof toast==='function')toast(row?'Work entry updated':'Work entry logged');}catch(err){if(typeof toast==='function')toast(err.message);else alert(err.message);}});
   }
 
   async function syncOnsiteFee(parentId,data){
     const evidence=`Auto fee for ${parentId}`;
-    const existing=rows.find(x=>String(x.evidenceRef||'')===evidence&&String(x.billingType||'')==='Flat Fee');
+    const latest=isBackend()?await apiCall('listPMWorklog'):rows;
+    if(!Array.isArray(latest))throw new Error('Unable to verify existing attendance fee');
+    const matches=latest.filter(x=>String(x.evidenceRef||'')===evidence&&String(x.billingType||'')==='Flat Fee');
+    if(matches.length>1)throw new Error('Multiple attendance fees exist; manual review required');
+    const existing=matches[0];
     const shouldAdd=String(data.workMode)==='On-site'&&String(data.billingType)==='Hourly'&&String(data.invoiceStatus)!=='Not Billable';
     if(!shouldAdd){
       if(existing)await removeEntrySilently(existing.entryId);
@@ -238,7 +242,7 @@
   async function removeEntry(id){
     if(!canEdit()||(isBackend()&&sourceState!=='live'))return;
     if(!confirm(`Delete ${id}? The production Activity Log will still preserve the audit event.`))return;
-    try{if(isBackend())await apiCall('deletePMWorklog',{id});else saveLocal(currentRows().filter(x=>x.entryId!==id));await refreshRows(true);if(typeof toast==='function')toast(`${id} removed`);}catch(err){if(typeof toast==='function')toast(err.message);else alert(err.message);}
+    try{if(isBackend())await apiCall('deletePMWorklog',{id});else saveLocal(currentRows().filter(x=>x.entryId!==id));await refreshRows(true);if(syncError)throw new Error('Record deleted, but refresh failed: '+syncError);if(typeof toast==='function')toast(`${id} removed`);}catch(err){if(typeof toast==='function')toast(err.message);else alert(err.message);}
   }
 
   function ensureNav(role,index=1){
@@ -256,6 +260,11 @@
   window.IBPMWorklog={
     render:renderPMWorklog,
     reload:()=>refreshRows(true),
+    acceptWorkspace:(data)=>{
+      if(!isBackend())return;
+      if(!canView()||!Array.isArray(data.pmWorklog)){rows=[];loaded=false;sourceState='denied';return;}
+      rows=clone(data.pmWorklog);loaded=true;sourceState='live';syncError='';lastRefreshAt=Date.now();
+    },
     canView,
     canEdit,
     openEditorById:(id)=>{primeRows();const row=rows.find(r=>r.entryId===id);if(row)return openEditor(row);if(typeof toast==='function')toast('Work entry not found.');},
